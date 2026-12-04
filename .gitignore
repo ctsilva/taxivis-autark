@@ -1,0 +1,7 @@
+node_modules
+.venv
+dist
+public/data/trips-*.csv
+public/data/osm-*.geojson
+scripts/.overpass-cache
+.DS_Store

@@ -1,0 +1,173 @@
+// The view's state in the URL hash, written so a person can read it:
+//   #q=pickup;hood:midtown,chelsea;from:2013-01-08T00:00;to:2013-01-09T00:00;days:Mon-Fri;hours:7-9&show=heat
+// One `q` per query (its parts are separated by `;`), then the display settings. Everything read back is checked,
+// because a link can be edited by hand.
+import { NamedSelection } from '@urban-toolkit/autk-core';
+import type { Place } from '@urban-toolkit/autk-core';
+import { NEIGHBORHOODS, regionProblem } from './sql';
+import type { Brush, Query, Recurrence, Role, TimeWindow } from './sql';
+
+export interface ViewState {
+  /** The dataset id; the page reads it before loading anything (main.ts), so decode() only passes it along. */
+  dataset: string;
+  queries: Query[];
+  activeId: number;
+  /** The time new queries start from, and the time of "All trips". */
+  time: { win: TimeWindow; rec: Recurrence };
+  role: Role;
+  basemap: string;
+  show: string;
+  attr: string;
+  estimate: boolean;
+  brush: Brush | null;
+}
+
+/** What the URL cannot know by itself: neighborhood names, and what lies at a map position (to rebuild an arrow's ends). */
+export interface Lookup {
+  hoodToken: (id: number) => string;
+  hoodId: (token: string) => number | null;
+  locate: (pt: [number, number], queries: Query[]) => Place | null;
+}
+
+type Pt = [number, number];
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const ROLES: Role[] = ['pickup', 'dropoff', 'both'];
+const r5 = (v: number) => String(Math.round(v * 1e5) / 1e5);
+const ptText = (p: Pt) => `${r5(p[0])},${r5(p[1])}`;
+const stamp = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 16);
+const unstamp = (v: string) => Date.parse(v + ':00Z') / 1000;
+
+/** "Mon-Fri,Sun" or "7-9,16-18" for the true runs of a list of flags. */
+function runsText(flags: boolean[], name: (i: number) => string): string {
+  const out: string[] = [];
+  for (let i = 0; i < flags.length; i++) {
+    if (!flags[i]) continue;
+    let j = i;
+    while (j + 1 < flags.length && flags[j + 1]) j++;
+    out.push(j === i ? name(i) : `${name(i)}-${name(j)}`);
+    i = j;
+  }
+  return out.join(',') || 'none';
+}
+
+/** The flags that a runs text names, or null if it is not one. `names` are the labels a run's ends may use. */
+function parseRuns(text: string, size: number, index: (token: string) => number): boolean[] | null {
+  const flags = Array<boolean>(size).fill(false);
+  if (text === 'none') return flags;
+  for (const part of text.split(',')) {
+    const [a, b = a] = part.split('-');
+    const i = index(a), j = index(b);
+    if (!(i >= 0 && j >= i && j < size)) return null;
+    for (let k = i; k <= j; k++) flags[k] = true;
+  }
+  return flags;
+}
+const dayIndex = (t: string) => DAYS.indexOf(t);
+const hourIndex = (t: string) => (/^\d{1,2}$/.test(t) ? Number(t) : -1);
+
+function timeParts(win: TimeWindow, rec: Recurrence): string[] {
+  const parts = [`from:${stamp(win.start)}`, `to:${stamp(win.end)}`];
+  if (!rec.days.every(Boolean)) parts.push(`days:${runsText(rec.days, i => DAYS[i])}`);
+  if (!rec.hours.every(Boolean)) parts.push(`hours:${runsText(rec.hours, String)}`);
+  return parts;
+}
+
+function queryText(q: Query, lookup: Lookup): string {
+  const parts: string[] = [q.role, `color:${q.sel.color.slice(1)}`];
+  const hoods = q.sel.places.flatMap(p => (p.kind === 'feature' ? [lookup.hoodToken(Number(p.id))] : []));
+  if (hoods.length) parts.push(`hood:${hoods.join(',')}`);
+  for (const p of q.sel.places) if (p.kind === 'region') parts.push(`poly:${p.ring.map(ptText).join('/')}`);
+  for (const f of q.sel.flows) parts.push(`arrow:${ptText(f.a)}/${ptText(f.b)}`);
+  return [...parts, ...timeParts(q.win, q.rec)].join(';');
+}
+
+export function encode(s: ViewState, lookup: Lookup): string {
+  const out: string[] = [`data=${s.dataset}`, ...s.queries.map(q => `q=${queryText(q, lookup)}`)];
+  const active = s.queries.findIndex(q => q.id === s.activeId);
+  if (active >= 0) out.push(`active=${active + 1}`);
+  out.push(`time=${timeParts(s.time.win, s.time.rec).join(';')}`);
+  out.push(`role=${s.role}`, `basemap=${s.basemap}`, `show=${s.show}`, `attr=${s.attr}`);
+  if (s.estimate) out.push('estimate=1');
+  if (s.brush) out.push(`brush=${[s.brush.h0, s.brush.h1, s.brush.v0, s.brush.v1].map(r5).join(',')}`);
+  return out.join('&');
+}
+
+const num = (t: string) => (t.trim() !== '' && Number.isFinite(Number(t)) ? Number(t) : null);
+function parsePt(t: string): Pt | null {
+  const [a, b, ...rest] = t.split(',').map(num);
+  return a !== null && b !== null && a !== undefined && b !== undefined && !rest.length ? [a, b] : null;
+}
+
+/** The time fields of a `;`-separated list: [window, recurrence], or null. Missing days or hours mean all of them. */
+function parseTime(fields: Map<string, string>): { win: TimeWindow; rec: Recurrence } | null {
+  const from = unstamp(fields.get('from') ?? ''), to = unstamp(fields.get('to') ?? '');
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return null;
+  const days = fields.has('days') ? parseRuns(fields.get('days')!, 7, dayIndex) : Array<boolean>(7).fill(true);
+  const hours = fields.has('hours') ? parseRuns(fields.get('hours')!, 24, hourIndex) : Array<boolean>(24).fill(true);
+  return days && hours ? { win: { start: from, end: to }, rec: { days, hours } } : null;
+}
+
+/** The state a hash holds, or null if it is missing or damaged. `allowed` lists the valid values of the menu settings. */
+export function decode(text: string, allowed: { basemap: string[]; show: string[]; attr: string[] }, lookup: Lookup): ViewState | null {
+  try {
+    const params = text.split('&').map(p => { const i = p.indexOf('='); return i < 0 ? [p, ''] : [p.slice(0, i), p.slice(i + 1)]; });
+    const get = (k: string) => params.find(p => p[0] === k)?.[1];
+    const fieldsOf = (value: string) => {
+      const [first, ...rest] = value.split(';');
+      const m = new Map<string, string>();
+      for (const part of rest) { const i = part.indexOf(':'); if (i > 0) m.set(part.slice(0, i), part.slice(i + 1)); }
+      return { first, fields: m, all: rest };
+    };
+    const t = parseTime(fieldsOf('x;' + (get('time') ?? '')).fields);
+    if (!t) return null;
+    const queries: Query[] = [];
+    for (const [, value] of params.filter(p => p[0] === 'q').slice(0, 50)) {
+      const { first, fields, all } = fieldsOf(value);
+      const time = parseTime(fields);
+      if (!ROLES.includes(first as Role) || !time || !/^[0-9a-f]{6}$/i.test(fields.get('color') ?? '')) return null;
+      // A query's selection is rebuilt place by place, as when it was made.
+      const sel = new NamedSelection(`Query ${queries.length + 1}`, '#' + fields.get('color'));
+      for (const tok of (fields.get('hood') ?? '').split(',').filter(Boolean)) {
+        const id = lookup.hoodId(tok);
+        if (id === null) return null;
+        sel.addPlace({ kind: 'feature', layer: NEIGHBORHOODS, id });
+      }
+      for (const part of all) {
+        const i = part.indexOf(':');
+        const kind = part.slice(0, i), body = part.slice(i + 1);
+        if (kind === 'poly') {
+          const ring = body.split('/').map(parsePt);
+          if (ring.length < 3 || ring.some(p => !p) || regionProblem(ring as Pt[])) return null;
+          sel.addPlace({ kind: 'region', ring: ring as Pt[] });
+        }
+      }
+      for (const part of all) {      // arrows after every region exists, so their ends can be found
+        if (!part.startsWith('arrow:')) continue;
+        const [a, b] = part.slice(6).split('/').map(parsePt);
+        if (!a || !b) return null;
+        sel.addFlow({ a, b, from: { kind: 'feature', layer: NEIGHBORHOODS, id: 0 }, to: { kind: 'feature', layer: NEIGHBORHOODS, id: 0 } });   // the ends are found below
+      }
+      queries.push({ id: queries.length + 1, role: first as Role, sel, win: time.win, rec: time.rec });
+    }
+    // an arrow's ends are whatever lies under its two points, as when it was drawn
+    for (const q of queries) {
+      for (const f of q.sel.flows) {
+        const from = lookup.locate(f.a, queries), to = lookup.locate(f.b, queries);
+        if (!from || !to) return null;
+        f.from = from; f.to = to;
+      }
+    }
+    const pick = (v: string | undefined, list: string[]) => (v !== undefined && list.includes(v) ? v : list[0]);
+    const bparts = (get('brush') ?? '').split(',').map(num);
+    const brush = bparts.length === 4 && bparts.every(v => v !== null) ? { h0: bparts[0]!, h1: bparts[1]!, v0: bparts[2]!, v1: bparts[3]! } : null;
+    const active = Number(get('active')) || queries.length;
+    return {
+      dataset: get('data') ?? '', queries, activeId: queries[active - 1]?.id ?? 0, time: t,
+      role: ROLES.includes(get('role') as Role) ? (get('role') as Role) : 'pickup',
+      basemap: pick(get('basemap'), allowed.basemap), show: pick(get('show'), allowed.show), attr: pick(get('attr'), allowed.attr),
+      estimate: get('estimate') === '1', brush,
+    };
+  } catch {
+    return null;
+  }
+}

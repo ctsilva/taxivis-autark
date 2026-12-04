@@ -1,0 +1,177 @@
+// Queries -> SQL over the `trips` table (schema: README.md, "Data"). The only file that knows the column names.
+import { placeKey, ringKey } from '@urban-toolkit/autk-core';
+import type { NamedSelection, Place, Ring } from '@urban-toolkit/autk-core';
+import { regionPredicate, selectionSql } from '@urban-toolkit/autk-db';
+import type { TableLayout } from '@urban-toolkit/autk-db';
+import { sqlMercX, sqlMercY } from './proj';
+
+export type Role = 'pickup' | 'dropoff' | 'both';
+
+/**
+ * One query: a `NamedSelection` (autk-core) of places and arrows, read as pickups, dropoffs or either end (`role`), and its own
+ * time. The selection is the generic part, shared with the map and the drawing tool; the role and the time are TaxiVis's.
+ */
+export interface Query {
+  id: number;
+  role: Role;
+  /** Neighborhoods and drawn regions, and arrows between them. Its color is the query's color everywhere. */
+  sel: NamedSelection;
+  /** Each query has its own time: a window, and a recurrent selection inside it (as in TaxiVis, to compare times). */
+  win: TimeWindow;
+  rec: Recurrence;
+}
+
+/** The layer that neighborhood places belong to. */
+export const NEIGHBORHOODS = 'neighborhoods';
+
+/**
+ * Where the rows of `trips` are in space, declared once: the pickup and
+ * dropoff points, and the neighborhood each falls in (`pu_nbhd`, `do_nbhd`, found when the data was prepared). With this,
+ * `selectionSql` can turn any selection into a condition on `trips`.
+ */
+export const TRIPS: TableLayout = {
+  pickup: { location: ['px', 'py'], links: { [NEIGHBORHOODS]: 'pu_nbhd' } },
+  dropoff: { location: ['dx', 'dy'], links: { [NEIGHBORHOODS]: 'do_nbhd' } },
+};
+
+/** The places of a trip a query reads, from its role. */
+const placesOf = (role: Role): string[] => (role === 'both' ? ['pickup', 'dropoff'] : [role]);
+
+export const isEmpty = (q: Query): boolean => q.sel.isEmpty;
+
+/** A time window in seconds since 1970 of the dataset's wall clock (the data has no time zone, so it is read as UTC). */
+export interface TimeWindow { start: number; end: number }
+
+export const HOUR = 3600, DAY = 86400;
+
+const pad = (n: number) => String(n).padStart(2, '0');
+/** `TIMESTAMP '2013-01-08 00:00:00'` for a wall-clock second count. */
+export const ts = (sec: number): string => {
+  const d = new Date(sec * 1000);
+  return `TIMESTAMP '${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}'`;
+};
+
+type End = 'pu' | 'do';
+
+/** Name of the table holding the ids of the trips whose pickup (`pickup`) or dropoff (`dropoff`) is inside a drawn region. */
+export const polyTable = (ring: Ring, at: string): string => `reg_${at === 'pickup' ? 'pu' : 'do'}_${ringKey(ring)}`;
+
+/** The SELECT that fills that table. The test itself (`regionPredicate`) comes from autk-db. */
+export const polyTableSelect = (ring: Ring, at: string): string => `SELECT id FROM trips WHERE ${regionPredicate(ring, TRIPS[at].location!)}`;
+
+/**
+ * Why a ring cannot be a region, or undefined when it can: autk-db refuses a ring that is open, crosses itself or has
+ * fewer than four points, and would throw when the region is first queried.
+ */
+export function regionProblem(ring: Ring): string | undefined {
+  try { regionPredicate(ring, TRIPS.pickup.location!); return undefined; }
+  catch (error) { return error instanceof Error ? error.message : String(error); }
+}
+
+/** Every region table a query needs, as [name, select]. */
+export function neededTables(q: Query): [string, string][] {
+  const out = new Map<string, string>();
+  const need = (place: Place, at: string) => { if (place.kind === 'region') out.set(polyTable(place.ring, at), polyTableSelect(place.ring, at)); };
+  for (const p of q.sel.places) for (const at of placesOf(q.role)) need(p, at);
+  for (const f of q.sel.flows) { need(f.from, 'pickup'); need(f.to, 'dropoff'); }
+  return [...out];
+}
+
+/**
+ * The WHERE clause of a (non-empty) query: autk-core turns the selection into SQL for `trips`. A drawn region is tested against
+ * the trips once, into a table (engine.ts), and every view then joins on that table, so the `region` option points at it.
+ */
+export const regionSql = (q: Query): string => selectionSql(q.sel, TRIPS, {
+  at: placesOf(q.role),
+  flow: ['pickup', 'dropoff'],
+  region: (ring, at) => `id IN (SELECT id FROM ${polyTable(ring, at)})`,
+});
+
+export const windowSql = (w: TimeWindow): string => `pickup_t >= ${ts(w.start)} AND pickup_t < ${ts(w.end)}`;
+
+/**
+ * A recurrent selection: which weekdays (0 = Sunday, as DuckDB's `dayofweek`) and hours of the day count, inside the window.
+ * Empty when everything is selected, so an unrestricted query carries no extra test.
+ */
+export interface Recurrence { days: boolean[]; hours: boolean[] }
+
+export const cloneRec = (r: Recurrence): Recurrence => ({ days: [...r.days], hours: [...r.hours] });
+export const isRecurrent = (r: Recurrence): boolean => !r.days.every(Boolean) || !r.hours.every(Boolean);
+
+export function recurrentSql(r: Recurrence): string {
+  const list = (a: boolean[]) => a.flatMap((on, i) => (on ? [i] : [])).join(', ');
+  const parts: string[] = [];
+  if (!r.days.every(Boolean)) parts.push(`dow IN (${list(r.days) || 'NULL'})`);
+  if (!r.hours.every(Boolean)) parts.push(`"hour" IN (${list(r.hours) || 'NULL'})`);
+  return parts.join(' AND ');
+}
+
+/** The window, and the recurrent selection inside it. */
+export const timeSql = (w: TimeWindow, r: Recurrence): string => [windowSql(w), recurrentSql(r)].filter(Boolean).join(' AND ');
+
+/** Trips per hour of the week (`w` = weekday * 24 + hour), for one filter. */
+export const weeklySql = (where: string): string =>
+  `SELECT dow * 24 + "hour" AS w, count(*) AS n FROM trips WHERE ${where} GROUP BY w ORDER BY w`;
+
+/** A cache key for what a query selects, ignoring its color and id. */
+export const regionKey = (q: Query): string =>
+  `${q.role}|${q.sel.places.map(placeKey).sort().join(',')}|${q.sel.flows.map(f => `${placeKey(f.from)}>${placeKey(f.to)}`).sort().join(',')}`;
+
+/** `max` is the top of the scatter plot's axis; trips above it are left out of the plot. */
+export interface Attr { label: string; expr: string; width: number; bins: number; max: number }
+export const ATTRS: Record<string, Attr> = {
+  duration: { label: 'Trip duration (minutes)', expr: 'duration / 60.0', width: 1, bins: 60, max: 120 },
+  distance: { label: 'Trip distance (miles)', expr: 'distance', width: 0.5, bins: 40, max: 30 },
+  fare: { label: 'Fare ($)', expr: 'fare', width: 2, bins: 40, max: 80 },
+  tip: { label: 'Tip ($)', expr: 'tip', width: 0.5, bins: 30, max: 20 },
+};
+
+/** Trips per hour, over the whole dataset, for one filter. `t` is wall-clock seconds. */
+export const seriesSql = (where: string): string =>
+  `SELECT epoch(time_bucket(INTERVAL 1 HOUR, pickup_t)) AS t, count(*) AS n FROM trips WHERE ${where} GROUP BY t ORDER BY t`;
+
+export const countSql = (where: string): string => `SELECT count(*) AS n FROM trips WHERE ${where}`;
+
+/** Counts per bin of an attribute; the last bin also holds everything above the range. */
+export const histogramSql = (a: Attr, where: string): string =>
+  `SELECT CAST(least(floor(${a.expr} / ${a.width}), ${a.bins - 1}) AS INTEGER) AS bin, count(*) AS n FROM trips WHERE ${where} GROUP BY bin ORDER BY bin`;
+
+/**
+ * A random sample of end points (x, y, and k = 0 pickup / 1 dropoff) of the trips matching a filter. Sampling must wrap the filter:
+ * `... WHERE f USING SAMPLE n` samples first and filters after, returning about n x (fraction matching) rows.
+ */
+export function pointsSql(where: string, role: Role, n: number): string {
+  // k: 0 for a pickup, 1 for a dropoff, so the map can color them differently
+  const pick = (x: string, y: string, k: number, m: number) =>
+    `SELECT * FROM (SELECT ${x} AS x, ${y} AS y, ${k} AS k FROM trips WHERE ${where}) USING SAMPLE ${m}`;
+  if (role === 'pickup') return pick('px', 'py', 0, n);
+  if (role === 'dropoff') return pick('dx', 'dy', 1, n);
+  return `${pick('px', 'py', 0, Math.ceil(n / 2))} UNION ALL ${pick('dx', 'dy', 1, Math.floor(n / 2))}`;
+}
+
+// ---------- scatter plot: time of day against an attribute ----------
+
+const HOUR_OF_DAY = `("hour" + minute(pickup_t) / 60.0)`;
+
+/** A random sample of (time of day in hours, attribute) pairs. Sampling wraps the filter, see `pointsSql`. */
+export const scatterSql = (a: Attr, where: string, n: number): string =>
+  `SELECT * FROM (SELECT ${HOUR_OF_DAY} AS h, ${a.expr} AS v FROM trips WHERE ${where} AND ${a.expr} <= ${a.max}) USING SAMPLE ${n}`;
+
+/** A rectangle brushed on the scatter plot: hours of the day, and a range of the attribute. */
+export interface Brush { h0: number; h1: number; v0: number; v1: number }
+
+export const brushSql = (a: Attr, b: Brush): string =>
+  `${HOUR_OF_DAY} >= ${b.h0} AND ${HOUR_OF_DAY} < ${b.h1} AND ${a.expr} >= ${b.v0} AND ${a.expr} <= ${b.v1}`;
+
+// ---------- heat map: a density grid in the map plane ----------
+
+/** A square grid of `res` x `res` cells over a rectangle of the map plane (EPSG:3395 metres). */
+export interface Grid { x0: number; y0: number; cw: number; ch: number; res: number }
+
+/** Trips per grid cell. Cells are numbered `i` from the west and `j` from the south. */
+export function heatSql(where: string, role: Role, g: Grid): string {
+  const cells = (x: string, y: string) =>
+    `SELECT CAST(floor((${sqlMercX(x)} - ${g.x0}) / ${g.cw}) AS INTEGER) AS i, CAST(floor((${sqlMercY(y)} - ${g.y0}) / ${g.ch}) AS INTEGER) AS j FROM trips WHERE ${where}`;
+  const src = role === 'pickup' ? cells('px', 'py') : role === 'dropoff' ? cells('dx', 'dy') : `${cells('px', 'py')} UNION ALL ${cells('dx', 'dy')}`;
+  return `SELECT i, j, count(*) AS n FROM (${src}) WHERE i >= 0 AND i < ${g.res} AND j >= 0 AND j < ${g.res} GROUP BY i, j`;
+}

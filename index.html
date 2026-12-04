@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TaxiVis · Autark</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <h1>TaxiVis in Autark: New York taxi trips, <span id="data-title">January 2013</span></h1>
+    <p>Built with <b>autk-map</b> (WebGPU map) and <b>autk-db</b> (DuckDB in the browser). Double-click neighborhoods to
+       ask a question; the charts answer. <span id="sample-note"></span>
+       <label class="inline">Data <select id="dataset"></select></label></p>
+  </header>
+
+  <main>
+    <section class="map">
+      <canvas></canvas>
+      <div class="map-tools left"><span class="label">Draw</span><div class="seg" id="tools"></div></div>
+      <div class="tool-hint" id="tool-hint"></div>
+      <div class="map-tools">
+        <span class="label">Basemap</span>
+        <div class="seg" id="basemap"></div>
+        <button type="button" id="reset-view">Reset view</button>
+      </div>
+      <div id="legend" class="legend"></div>
+      <div id="status" class="status">Starting the database...</div>
+    </section>
+
+    <aside>
+      <div class="card">
+        <h2>Queries</h2>
+        <p class="hint">Every neighborhood you double-click and every polygon, rectangle or arrow you draw is a new query, in its own
+          color, and the charts draw one line per query so you can compare them. Hold <b>Shift</b> to add to the active query
+          (click a row to make it active) instead. Pickups / dropoffs / either end applies to the active query.</p>
+        <div class="controls" id="role"></div>
+        <div class="controls" id="show"></div>
+        <div id="queries"></div>
+        <div class="actions"><button type="button" class="link" id="new-query">+ New query</button>
+          <button type="button" class="link" id="undo">Undo (&#8984;Z)</button>
+          <button type="button" class="link" id="clear-queries">Clear all (Esc)</button></div>
+      </div>
+
+      <div class="card">
+        <h2><i class="swatch" id="time-swatch"></i><span id="time-title">Time</span></h2>
+        <p class="hint">Each query has its own time, so queries can be compared across times: select a query, then set its window
+          (drag across the chart, or use the fields) and its recurrent selection. Trips are counted by pickup time.</p>
+        <div class="time-row">
+          <label>From <input type="datetime-local" id="t-start" step="3600"></label>
+          <label>To <input type="datetime-local" id="t-end" step="3600"></label>
+        </div>
+        <div class="time-row">
+          <button type="button" id="t-prev" title="Move the window back by one step">&#9664;</button>
+          <select id="t-step">
+            <option value="3600">1 hour</option>
+            <option value="21600">6 hours</option>
+            <option value="86400" selected>1 day</option>
+            <option value="604800">1 week</option>
+          </select>
+          <button type="button" id="t-next" title="Move the window forward by one step">&#9654;</button>
+          <button type="button" class="link" id="t-all">Whole month</button>
+        </div>
+        <div class="recurrent">
+          <div class="rec-head"><b>Recurrent selection</b> <span id="rec-summary"></span></div>
+          <p class="hint">Inside the window, count only these weekdays and hours. Click or drag across the cells.</p>
+          <div class="days" id="t-days"></div>
+          <div class="hours" id="t-hours"></div>
+          <div class="presets">
+            <button type="button" class="link" data-preset="all">All</button>
+            <button type="button" class="link" data-preset="weekdays">Weekdays</button>
+            <button type="button" class="link" data-preset="weekends">Weekends</button>
+            <button type="button" class="link" data-preset="rush">Rush hours</button>
+            <button type="button" class="link" data-preset="night">Nights</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Trips per hour</h2>
+        <p class="hint">One line per query; the shaded band is the time window. <label class="inline" id="estimate-label"><input type="checkbox" id="estimate"> show the &times;<span id="scale">10</span> full-data estimate</label></p>
+        <div id="series"></div>
+      </div>
+
+      <div class="card">
+        <h2>Weekly rhythm</h2>
+        <p class="hint">Trips by hour of the week, within the window: the pattern a recurrent selection picks from (shaded).</p>
+        <div id="weekly"></div>
+      </div>
+
+      <div class="card">
+        <div class="head"><h2>Distribution, in the selection</h2><select id="attr"></select></div>
+        <p class="hint">Share of each query's trips, so queries of different sizes compare.</p>
+        <div id="histogram"></div>
+      </div>
+
+      <div class="card">
+        <div class="head"><h2 id="scatter-heading">Time of day and attribute</h2><button type="button" class="link" id="clear-brush" disabled>Clear brush</button></div>
+        <p class="brush-note" id="brush-note">No brush: the plot shows every trip in the queries.</p>
+        <p class="hint">A sample of each query's trips (the attribute is the one chosen above). Drag a box to focus the map, the
+          counts and the distribution on those trips; click outside the box to clear it.</p>
+        <div id="scatter"></div>
+      </div>
+    </aside>
+  </main>
+
+  <script type="module" src="/main.ts"></script>
+</body>
+</html>
