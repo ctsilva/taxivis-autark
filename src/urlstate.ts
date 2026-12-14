@@ -5,7 +5,7 @@
 import { NamedSelection } from '@urban-toolkit/autk-core';
 import type { Place } from '@urban-toolkit/autk-core';
 import { NEIGHBORHOODS, regionProblem } from './sql';
-import type { Brush, Query, Recurrence, Role, TimeWindow } from './sql';
+import type { Brush, Query, Ranges, Recurrence, Role, TimeWindow } from './sql';
 
 export interface ViewState {
   /** The dataset id; the page reads it before loading anything (main.ts), so decode() only passes it along. */
@@ -20,6 +20,12 @@ export interface ViewState {
   attr: string;
   estimate: boolean;
   brush: Brush | null;
+  /** The time series: `count` (the default), or an attribute whose hourly mean it shows. */
+  measure?: string;
+  /** Small multiples: `off` (the default), `day` or `query`. */
+  split?: string;
+  /** With the neighborhood map: count trips where they `pickup` or `dropoff` (the default). */
+  hoodEnd?: 'pickup' | 'dropoff';
 }
 
 /** What the URL cannot know by itself: neighborhood names, and what lies at a map position (to rebuild an arrow's ends). */
@@ -78,6 +84,7 @@ function queryText(q: Query, lookup: Lookup): string {
   if (hoods.length) parts.push(`hood:${hoods.join(',')}`);
   for (const p of q.sel.places) if (p.kind === 'region') parts.push(`poly:${p.ring.map(ptText).join('/')}`);
   for (const f of q.sel.flows) parts.push(`arrow:${ptText(f.a)}/${ptText(f.b)}`);
+  for (const [k, [lo, hi]] of Object.entries(q.ranges ?? {})) parts.push(`range:${k}=${r5(lo)}..${r5(hi)}`);
   return [...parts, ...timeParts(q.win, q.rec)].join(';');
 }
 
@@ -89,6 +96,9 @@ export function encode(s: ViewState, lookup: Lookup): string {
   out.push(`role=${s.role}`, `basemap=${s.basemap}`, `show=${s.show}`, `attr=${s.attr}`);
   if (s.estimate) out.push('estimate=1');
   if (s.brush) out.push(`brush=${[s.brush.h0, s.brush.h1, s.brush.v0, s.brush.v1].map(r5).join(',')}`);
+  if (s.measure && s.measure !== 'count') out.push(`measure=${s.measure}`);
+  if (s.split && s.split !== 'off') out.push(`split=${s.split}`);
+  if (s.hoodEnd === 'pickup') out.push('end=pickup');
   return out.join('&');
 }
 
@@ -108,7 +118,7 @@ function parseTime(fields: Map<string, string>): { win: TimeWindow; rec: Recurre
 }
 
 /** The state a hash holds, or null if it is missing or damaged. `allowed` lists the valid values of the menu settings. */
-export function decode(text: string, allowed: { basemap: string[]; show: string[]; attr: string[] }, lookup: Lookup): ViewState | null {
+export function decode(text: string, allowed: { basemap: string[]; show: string[]; attr: string[]; measure?: string[]; split?: string[] }, lookup: Lookup): ViewState | null {
   try {
     const params = text.split('&').map(p => { const i = p.indexOf('='); return i < 0 ? [p, ''] : [p.slice(0, i), p.slice(i + 1)]; });
     const get = (k: string) => params.find(p => p[0] === k)?.[1];
@@ -132,9 +142,16 @@ export function decode(text: string, allowed: { basemap: string[]; show: string[
         if (id === null) return null;
         sel.addPlace({ kind: 'feature', layer: NEIGHBORHOODS, id });
       }
+      const ranges: Ranges = {};
       for (const part of all) {
         const i = part.indexOf(':');
         const kind = part.slice(0, i), body = part.slice(i + 1);
+        if (kind === 'range') {
+          const m = /^([a-z_]+)=(-?[\d.]+)\.\.(-?[\d.]+)$/.exec(body);
+          const lo = m ? num(m[2]) : null, hi = m ? num(m[3]) : null;
+          if (!m || !allowed.attr.includes(m[1]) || lo === null || hi === null || hi < lo) return null;
+          ranges[m[1]] = [lo, hi];
+        }
         if (kind === 'poly') {
           const ring = body.split('/').map(parsePt);
           if (ring.length < 3 || ring.some(p => !p) || regionProblem(ring as Pt[])) return null;
@@ -147,7 +164,7 @@ export function decode(text: string, allowed: { basemap: string[]; show: string[
         if (!a || !b) return null;
         sel.addFlow({ a, b, from: { kind: 'feature', layer: NEIGHBORHOODS, id: 0 }, to: { kind: 'feature', layer: NEIGHBORHOODS, id: 0 } });   // the ends are found below
       }
-      queries.push({ id: queries.length + 1, role: first as Role, sel, win: time.win, rec: time.rec });
+      queries.push({ id: queries.length + 1, role: first as Role, sel, win: time.win, rec: time.rec, ...(Object.keys(ranges).length ? { ranges } : {}) });
     }
     // an arrow's ends are whatever lies under its two points, as when it was drawn
     for (const q of queries) {
@@ -166,6 +183,9 @@ export function decode(text: string, allowed: { basemap: string[]; show: string[
       role: ROLES.includes(get('role') as Role) ? (get('role') as Role) : 'pickup',
       basemap: pick(get('basemap'), allowed.basemap), show: pick(get('show'), allowed.show), attr: pick(get('attr'), allowed.attr),
       estimate: get('estimate') === '1', brush,
+      measure: pick(get('measure'), ['count', ...(allowed.measure ?? [])]),
+      split: pick(get('split'), ['off', ...(allowed.split ?? [])]),
+      hoodEnd: get('end') === 'pickup' ? 'pickup' : 'dropoff',
     };
   } catch {
     return null;

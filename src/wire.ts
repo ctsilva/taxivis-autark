@@ -1,13 +1,15 @@
 // Wires the page's buttons and fields to the state.
 import { MapEvent } from '@urban-toolkit/autk-map';
 import { PICK_LAYER } from './config';
-import { $, S, activeQuery, fromInput, hooks, newQuery, queries, timeOf } from './state';
+import { $, S, activeQuery, fromInput, hooks, newQuery, queries, setStatus, timeOf } from './state';
 import { fitManhattan } from './mapview';
 import { saveState } from './link';
 import { setWindow, shiftWindow, syncTime } from './timecard';
 import { clearQueries, removeQuery, toggleHood, undo } from './selection';
-import { render, renderQueries, renderRole, renderTools } from './panels';
-import { ATTRS } from './sql';
+import { RANGE_MAX, readRange, render, renderQueries, renderRole, renderTools } from './panels';
+import { ATTRS, isEmpty } from './sql';
+import { exportCsv } from './engine';
+import { setSplit } from './multiples';
 
 export function wireControls() {
   S.map.events.on(MapEvent.CLICK, ({ selection, layerId }) => {
@@ -70,5 +72,46 @@ export function wireControls() {
   sel.innerHTML = Object.entries(ATTRS).map(([k, a]) => `<option value="${k}">${a.label}</option>`).join('');
   sel.addEventListener('change', () => { S.attr = sel.value; S.brush = null; hooks.refresh(); });
   $('#clear-brush').addEventListener('click', () => { S.brush = null; hooks.refresh(); });
+  // The brushed box's attribute range becomes a range of the active query (its hours are not kept: that is the recurrent
+  // selection's job), and the brush is cleared, since the query now does what it did.
+  $('#brush-to-range').addEventListener('click', () => {
+    const q = activeQuery();
+    if (!q || isEmpty(q) || !S.brush) return;
+    q.ranges = { ...(q.ranges ?? {}), [S.attr]: [Math.max(-RANGE_MAX, S.brush.v0), Math.min(RANGE_MAX, S.brush.v1)] };
+    S.brush = null;
+    hooks.refresh();
+  });
+  $('#ranges').addEventListener('change', e => {
+    const attr = (e.target as HTMLElement).dataset.attr;
+    if (attr) readRange(attr);
+  });
+
+  const measure = $<HTMLSelectElement>('#measure');
+  measure.innerHTML = [['count', 'Trips per hour'], ...Object.entries(ATTRS).map(([k, a]) => [k, `Mean ${a.label.charAt(0).toLowerCase()}${a.label.slice(1)}`])]
+    .map(([k, label]) => `<option value="${k}">${label}</option>`).join('');
+  measure.value = S.measure;
+  measure.addEventListener('change', () => { S.measure = measure.value; hooks.refresh(); });
+
+  $('#open-multiples').addEventListener('click', () => setSplit(S.split === 'off' ? 'day' : 'off'));
+  $('#close-multiples').addEventListener('click', () => setSplit('off'));
+  $('#mm-split').addEventListener('click', e => {
+    const split = (e.target as HTMLElement).closest<HTMLElement>('[data-split]')?.dataset.split;
+    if (split === 'day' || split === 'query') setSplit(split);
+  });
+
+  $('#export-csv').addEventListener('click', async () => {
+    setStatus('Exporting...');
+    try {
+      const { text, rows, truncated } = await exportCsv(id => S.hoodNames[id - 1] ?? '');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+      a.download = `taxivis-${S.dataset.id}.csv`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      setStatus(`Exported ${rows.toLocaleString('en-US')} trips${truncated ? ' (the first ones only: the export stops at 250,000)' : ''}.`);
+    } catch (err) {
+      setStatus('Export failed: ' + (err instanceof Error ? err.message : String(err)), true);
+    }
+  });
   window.addEventListener('resize', () => render());
 }

@@ -23,6 +23,21 @@
         <span class="label">Basemap</span>
         <div class="seg" id="basemap"></div>
         <button type="button" id="reset-view">Reset view</button>
+        <button type="button" id="open-multiples" aria-pressed="false" title="Small maps side by side: one per day, or one per query">Small multiples</button>
+      </div>
+      <div id="multiples" class="multiples" hidden>
+        <div class="mm-head">
+          <b>Small multiples</b>
+          <div class="seg" id="mm-split">
+            <button type="button" data-split="day">One per day</button>
+            <button type="button" data-split="query">One per query</button>
+          </div>
+          <span class="hint" id="mm-what"></span>
+          <button type="button" class="link" id="close-multiples">Close</button>
+        </div>
+        <p class="hint" id="mm-note"></p>
+        <div id="mm-grid" class="mm-grid"></div>
+        <div class="mm-chart"><b>Trips by hour of the day, one line per map</b><div id="mm-lines"></div></div>
       </div>
       <div id="legend" class="legend"></div>
       <div id="status" class="status">Starting the database...</div>
@@ -36,10 +51,12 @@
           (click a row to make it active) instead. Pickups / dropoffs / either end applies to the active query.</p>
         <div class="controls" id="role"></div>
         <div class="controls" id="show"></div>
+        <div id="hood-top" class="hood-top" hidden></div>
         <div id="queries"></div>
         <div class="actions"><button type="button" class="link" id="new-query">+ New query</button>
           <button type="button" class="link" id="undo">Undo (&#8984;Z)</button>
-          <button type="button" class="link" id="clear-queries">Clear all (Esc)</button></div>
+          <button type="button" class="link" id="clear-queries">Clear all (Esc)</button>
+          <button type="button" class="link" id="export-csv" title="Download the trips of every query as a CSV file">Export CSV</button></div>
       </div>
 
       <div class="card">
@@ -59,7 +76,7 @@
             <option value="604800">1 week</option>
           </select>
           <button type="button" id="t-next" title="Move the window forward by one step">&#9654;</button>
-          <button type="button" class="link" id="t-all">Whole month</button>
+          <button type="button" class="link" id="t-all">Whole dataset</button>
         </div>
         <div class="recurrent">
           <div class="rec-head"><b>Recurrent selection</b> <span id="rec-summary"></span></div>
@@ -77,7 +94,14 @@
       </div>
 
       <div class="card">
-        <h2>Trips per hour</h2>
+        <h2><i class="swatch" id="ranges-swatch"></i><span id="ranges-title">Attributes</span></h2>
+        <p class="hint">Keep only the active query's trips whose attributes lie in these ranges (an empty field is no limit).
+          A box brushed on the scatter plot below can also be kept as a range.</p>
+        <div id="ranges" class="ranges"></div>
+      </div>
+
+      <div class="card">
+        <div class="head"><h2 id="series-heading">Trips per hour</h2><select id="measure" aria-label="What the time series shows"></select></div>
         <p class="hint">One line per query; the shaded band is the time window. <label class="inline" id="estimate-label"><input type="checkbox" id="estimate"> show the &times;<span id="scale">10</span> full-data estimate</label></p>
         <div id="series"></div>
       </div>
@@ -95,7 +119,7 @@
       </div>
 
       <div class="card">
-        <div class="head"><h2 id="scatter-heading">Time of day and attribute</h2><button type="button" class="link" id="clear-brush" disabled>Clear brush</button></div>
+        <div class="head"><h2 id="scatter-heading">Time of day and attribute</h2><span class="actions"><button type="button" class="link" id="brush-to-range" disabled>Keep as a range</button><button type="button" class="link" id="clear-brush" disabled>Clear brush</button></span></div>
         <p class="brush-note" id="brush-note">No brush: the plot shows every trip in the queries.</p>
         <p class="hint">A sample of each query's trips (the attribute is the one chosen above). Drag a box to focus the map, the
           counts and the distribution on those trips; click outside the box to clear it.</p>

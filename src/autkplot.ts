@@ -133,14 +133,16 @@ function drawLines({ svg, group, rows, width, height, axisX, axisY, format, xTic
   }
 
   const byQuery = d3.group(rows, r => String(r!.query));
-  const line = d3.line<AutkDatum>(r => rank(Number(r!.rank)), r => y(Number(r!.value)));
+  // a value that is not a number (a mean over an hour with no trip) breaks the line
+  const has = (r: AutkDatum) => Number.isFinite(Number(r!.value));
+  const line = d3.line<AutkDatum>(r => rank(Number(r!.rank)), r => y(Number(r!.value))).defined(has);
   for (const series of byQuery.values()) {
     group.append('path').attr('class', 'taxivis-line').attr('d', line(series))
       .attr('fill', 'none').attr('stroke', String(series[0]!.color)).attr('stroke-width', 1.5);
   }
   // Every row is drawn, as context of the lines: a line chart brushes ranges, not points.
   group.selectAll('circle.autkContext').data(rows).join('circle').attr('class', 'autkContext')
-    .attr('cx', r => rank(Number(r!.rank))).attr('cy', r => y(Number(r!.value))).attr('r', 0);
+    .attr('cx', r => rank(Number(r!.rank))).attr('cy', r => (has(r) ? y(Number(r!.value)) : height)).attr('r', 0);
 
   const labelled = xTickLabel ? keys.filter(k => xTickLabel(k) !== '') : keys;
   axisX(d3.axisBottom(x).tickValues(labelled).tickSizeOuter(0).tickFormat(k => (xTickLabel ? xTickLabel(k) : k)));

@@ -1,6 +1,6 @@
 // The view in the URL: save it after each refresh, restore it at startup. The format itself is in urlstate.ts.
 import { BASEMAPS, Basemap } from './config';
-import { $, S, Show, hoodId, queries, tpl, watch } from './state';
+import { S, Show, Split, queries, tpl, watch } from './state';
 import { shapeAt } from './selection';
 import { ATTRS, HOUR, TimeWindow } from './sql';
 import { Lookup, decode, encode } from './urlstate';
@@ -20,7 +20,7 @@ export const LOOKUP: Lookup = {
   },
   locate: (pt, qs) => shapeAt(pt, qs),
 };
-export const MENUS = () => ({ basemap: Object.keys(BASEMAPS), show: ['auto', 'points', 'heat'], attr: Object.keys(ATTRS) });
+export const MENUS = () => ({ basemap: Object.keys(BASEMAPS), show: ['auto', 'points', 'heat', 'hoods'], attr: Object.keys(ATTRS), measure: Object.keys(ATTRS), split: ['day', 'query'] });
 let saveTimer = 0;
 /** Put the view in the URL hash (replacing the history entry, so Back still leaves the page). */
 export function saveState() {
@@ -28,6 +28,7 @@ export function saveState() {
   saveTimer = window.setTimeout(() => {
     const hash = '#' + encode({
       dataset: S.dataset.id, queries, activeId: S.activeId, time: tpl, role: S.role, basemap: S.basemap, show: S.showMode, attr: S.attr, estimate: S.estimate, brush: S.brush,
+      measure: S.measure, split: S.split, hoodEnd: S.hoodEnd,
     }, LOOKUP);
     try { history.replaceState(null, '', hash); } catch { /* sandboxed frame */ }
   }, 200);
@@ -44,5 +45,6 @@ export function restoreState(): boolean {
   S.nextId = queries.length + 1;
   tpl.win = clamp(s.time.win); tpl.rec = s.time.rec;
   S.role = s.role; S.basemap = s.basemap as Basemap; S.showMode = s.show as Show; S.attr = s.attr; S.estimate = s.estimate; S.brush = s.brush;
+  S.measure = s.measure ?? 'count'; S.split = (s.split ?? 'off') as Split; S.hoodEnd = s.hoodEnd ?? 'dropoff';
   return true;
 }

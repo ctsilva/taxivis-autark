@@ -48,7 +48,7 @@ The page loads one table, `trips`, one row per trip:
 | `pickup_t`, `dropoff_t` | TIMESTAMP | New York wall clock, as in the source, no time zone |
 | `px`, `py`, `dx`, `dy` | DOUBLE | pickup and dropoff lon/lat |
 | `pu_nbhd`, `do_nbhd` | SMALLINT | neighborhood id (0 = none), found when the data is prepared |
-| `duration`, `distance`, `fare`, `tip`, `passengers` | numeric | attributes for the histogram and scatter plot |
+| `duration`, `distance`, `fare`, `tip`, `passengers` | numeric | attributes for the histogram and scatter plot; fare per mile is computed from `fare` and `distance` (trips under 0.1 mile have none) |
 | `dow`, `hour` | TINYINT | from `pickup_t`, for recurrent selection |
 
 ## Using it
@@ -63,6 +63,12 @@ The page loads one table, `trips`, one row per trip:
 | Pickups / Dropoffs / Either end | Which end of a trip the active query's neighborhoods must contain |
 | `+ New query`, click a query row | Compare several; the row's color is its region, arrow and chart lines |
 | Show trips as: Auto / Dots / Heat map | Dots (up to 20,000 trips per query, a random sample above), or one density heat map (yellow to red) of the queries shown that way; Auto switches to the heat map above 20,000 trips |
+| Show trips as: Neighborhoods | Color each neighborhood by the trips of all queries that end there (where people go) or start there; the busiest are listed with their counts, and hovering a neighborhood shows its count |
+| Attributes card: min / max fields | Keep only the active query's trips with an attribute in that range (duration, distance, fare, tip, fare per mile); empty is no limit |
+| `Keep as a range` (scatter plot) | Turn the brushed box's attribute range into a range of the active query |
+| The menu on "Trips per hour" | Show the mean of an attribute per hour instead of the count (fare per mile, tip...); hours with no trip leave a gap |
+| `Small multiples` (top right of the map) | One small map per day of the active query's time (its window, and the days its recurrent selection keeps), or one per query, each with its own line in a chart by hour of the day. All maps share one color scale and show the area the big map shows |
+| `Export CSV` | Download the trips of every query (with its time, ranges and the scatter plot brush), with a `query` column and the neighborhood names; at most 250,000 trips |
 | Drag across "Trips per hour" | Set the active query's time window (every query has its own; their windows show as colored bars on the chart) |
 | Drag a box on the scatter plot (time of day against an attribute) | Focus the map, the counts and the distribution on those trips; click outside the box to clear it |
 | From / To, the arrows, the step | Set the window by hand, or slide it by a step |
@@ -108,6 +114,7 @@ Two details worth reading:
 | `src/link.ts` | Save and restore the view in the URL |
 | `src/sql.ts` | Queries -> SQL; the only code that knows the table's columns. A drawn polygon is tested against the trips once into a table of ids (`reg_*`) that every view then joins on |
 | `src/urlstate.ts` | The view (queries with their times, display settings) as a readable URL hash (`#q=pickup;hood:midtown;from:...&show=heat`), so a link reproduces it |
+| `src/multiples.ts` | The small multiples: a 2D canvas per day or query, and the chart by hour of the day |
 | `src/autkplot.ts` | All four charts, drawn with `autk-plot`: the scatter plot, the trips-per-hour and weekly line charts, and the histogram (a bar chart). The line charts and the histogram are plots the app registers with `registerPlot`, and the window and recurrent shading are drawn through an overlay callback the page passes in |
 | `src/proj.ts` | The SQL version of the EPSG:3395 projection; the JavaScript one is autk-map's `lonLatToCrs` |
 | `scripts/` | Data preparation (above) |

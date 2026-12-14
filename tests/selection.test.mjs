@@ -174,3 +174,48 @@ test('queries restored from a URL still refresh when their selections are edited
     else delete globalThis.location;
   }
 });
+
+test('attribute ranges join the query filter and its cache key, and an open side has no test', () => {
+  const q = { sel: new Selection('Test', '#336699'), role: 'pickup' };
+  q.sel.addPlace(hood(3));
+  assert.equal(sql.querySql(q), '("pu_nbhd" IN (3))');
+  const plain = sql.regionKey(q);
+  q.ranges = { fare: [10, 50], fare_per_mile: [2, 1e9] };
+  assert.equal(sql.querySql(q),
+    '("pu_nbhd" IN (3)) AND (fare >= 10 AND fare <= 50 AND CASE WHEN distance >= 0.1 THEN fare / distance END >= 2 AND CASE WHEN distance >= 0.1 THEN fare / distance END <= 1000000000)');
+  assert.notEqual(sql.regionKey(q), plain);
+  q.ranges = { nonsense: [1, 2] };      // an attribute the page does not know is ignored, never written into SQL
+  assert.equal(sql.querySql(q), '("pu_nbhd" IN (3))');
+});
+
+test('a mean series skips trips without the attribute; histograms and neighborhood counts leave out the empty bins', () => {
+  assert.match(sql.seriesSql('true'), /count\(\*\) AS n/);
+  assert.match(sql.seriesSql('true', 'fare_per_mile'), /avg\(CASE WHEN distance >= 0\.1 THEN fare \/ distance END\) AS n .* IS NOT NULL/);
+  assert.match(sql.histogramSql(sql.ATTRS.fare_per_mile, 'true'), /IS NOT NULL/);
+  assert.match(sql.hoodCountSql('true', 'dropoff'), /do_nbhd AS h.*do_nbhd > 0/);
+  assert.match(sql.heatSql('true', 'pickup', { x0: 0, y0: 0, cw: 1, ch: 1, res: 4 }, true), /GROUP BY d, i, j/);
+});
+
+test('URL round trip preserves attribute ranges, the series measure, the small multiples and the neighborhood end', async () => {
+  const q = newQuery();
+  q.sel.addPlace(hood(1));
+  q.ranges = { tip: [1.5, 1e9], duration: [-1e9, 30] };
+  await settle();
+  const state = { ...view(), show: 'hoods', measure: 'fare_per_mile', split: 'query', hoodEnd: 'pickup' };
+  const text = encode(state, LOOKUP);
+  assert.match(text, /range:tip=1\.5\.\.1000000000/);
+  assert.match(text, /&measure=fare_per_mile&split=query&end=pickup/);
+  const restored = decode(text, MENUS(), LOOKUP);
+  assert.ok(restored);
+  assert.deepEqual(restored.queries[0].ranges, q.ranges);
+  assert.equal(restored.measure, 'fare_per_mile');
+  assert.equal(restored.split, 'query');
+  assert.equal(restored.hoodEnd, 'pickup');
+  assert.equal(restored.show, 'hoods');
+  assert.equal(encode(restored, LOOKUP), text);
+  // a damaged range makes the link unreadable rather than half-applied
+  assert.equal(decode(text.replace('range:tip=1.5', 'range:tip=9e9'), MENUS(), LOOKUP), null);
+  assert.equal(decode(text.replace('range:tip', 'range:bogus'), MENUS(), LOOKUP), null);
+  // defaults are not written
+  assert.doesNotMatch(encode(view(), LOOKUP), /measure=|split=|end=/);
+});

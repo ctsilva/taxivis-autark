@@ -6,7 +6,7 @@ import { AutkMap } from '@urban-toolkit/autk-map';
 import { AutkDb } from '@urban-toolkit/autk-db';
 import type { Feature, FeatureCollection, Geometry } from 'geojson';
 import { Basemap, NY_WALL, PALETTE, gray } from './config';
-import { Brush, Grid, Query, Recurrence, Role, TimeWindow, cloneRec, ts } from './sql';
+import { Brush, Grid, Measure, Query, Recurrence, Role, TimeWindow, cloneRec } from './sql';
 import { RegionDrawer } from '@urban-toolkit/autk-map';
 import { NamedSelection } from '@urban-toolkit/autk-core';
 
@@ -14,7 +14,10 @@ export const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.
 
 export interface Meta { file: string; rate: number; scale: number; rows: number; start: string; end: string }
 export interface Dataset { id: string; label: string; title: string; meta: string; window: [string, string] }
-export type Show = 'auto' | 'points' | 'heat';
+export type Show = 'auto' | 'points' | 'heat' | 'hoods';
+export type End = 'pickup' | 'dropoff';
+/** Small multiples: none, one map per day of the active query's time, or one map per query. */
+export type Split = 'off' | 'day' | 'query';
 export type TimeSel = { win: TimeWindow; rec: Recurrence };
 
 /** What one query answers, ready to draw (src/engine.ts). */
@@ -22,6 +25,8 @@ export interface Result {
   q: (Query & { count?: number }) | null; label: string; color: string; count: number;
   series: [number, number][]; weekly: [number, number][]; hist: [number, number][]; points: [number, number, number][];
   scatter: [number, number][]; heat: [number, number, number][] | null;
+  /** Trips per neighborhood id, when the map shows neighborhoods (`S.showMode === 'hoods'`). */
+  hoods: [number, number][] | null;
 }
 
 export const queries: (Query & { count?: number })[] = [];
@@ -49,7 +54,10 @@ export const S = {
   attr: 'duration',
   basemap: 'gray' as Basemap,
   estimate: false,
-  showMode: 'auto' as Show,       // trips as dots, as a heat map, or dots up to POINT_LIMIT and a heat map above
+  showMode: 'auto' as Show,       // trips as dots, as a heat map, dots up to POINT_LIMIT and a heat map above, or neighborhoods
+  hoodEnd: 'dropoff' as End,      // with neighborhoods: count trips where they end (where people go) or start
+  measure: 'count' as Measure,    // the time series: trips per hour, or the mean of an attribute
+  split: 'off' as Split,          // small multiples
   brush: null as Brush | null,    // a box on the scatter plot that focuses every other view
   stepSeconds: 86400,             // how far the time arrows move the window
   shiftDown: false,

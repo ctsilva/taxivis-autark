@@ -19,7 +19,12 @@ export interface Query {
   /** Each query has its own time: a window, and a recurrent selection inside it (as in TaxiVis, to compare times). */
   win: TimeWindow;
   rec: Recurrence;
+  /** Attribute constraints (TaxiVis's "what"): only trips whose attribute lies in [min, max]. Keys are `ATTRS` keys. */
+  ranges?: Ranges;
 }
+
+/** Ranges of attributes a query keeps, by `ATTRS` key. */
+export type Ranges = Record<string, [number, number]>;
 
 /** The layer that neighborhood places belong to. */
 export const NEIGHBORHOODS = 'neighborhoods';
@@ -115,7 +120,18 @@ export const weeklySql = (where: string): string =>
 
 /** A cache key for what a query selects, ignoring its color and id. */
 export const regionKey = (q: Query): string =>
-  `${q.role}|${q.sel.places.map(placeKey).sort().join(',')}|${q.sel.flows.map(f => `${placeKey(f.from)}>${placeKey(f.to)}`).sort().join(',')}`;
+  `${q.role}|${q.sel.places.map(placeKey).sort().join(',')}|${q.sel.flows.map(f => `${placeKey(f.from)}>${placeKey(f.to)}`).sort().join(',')}|${rangeKey(q.ranges)}`;
+
+const rangeKey = (r: Ranges | undefined): string => Object.entries(r ?? {}).filter(([k]) => ATTRS[k]).sort().map(([k, [a, b]]) => `${k}=${a}..${b}`).join(',');
+
+/** The attribute ranges of a query as a condition, or '' when it has none. */
+export function rangeSql(r: Ranges | undefined): string {
+  return Object.entries(r ?? {}).filter(([k]) => ATTRS[k])
+    .map(([k, [lo, hi]]) => `${ATTRS[k].expr} >= ${Number(lo)} AND ${ATTRS[k].expr} <= ${Number(hi)}`).join(' AND ');
+}
+
+/** Everything a query asks except time: its places and arrows, and its attribute ranges. */
+export const querySql = (q: Query): string => [regionSql(q), rangeSql(q.ranges)].filter(Boolean).map(c => `(${c})`).join(' AND ');
 
 /** `max` is the top of the scatter plot's axis; trips above it are left out of the plot. */
 export interface Attr { label: string; expr: string; width: number; bins: number; max: number }
@@ -124,17 +140,51 @@ export const ATTRS: Record<string, Attr> = {
   distance: { label: 'Trip distance (miles)', expr: 'distance', width: 0.5, bins: 40, max: 30 },
   fare: { label: 'Fare ($)', expr: 'fare', width: 2, bins: 40, max: 80 },
   tip: { label: 'Tip ($)', expr: 'tip', width: 0.5, bins: 30, max: 20 },
+  // Trips shorter than 0.1 mile have no meaningful fare per mile, so they have none (NULL) and drop out of its views.
+  fare_per_mile: { label: 'Fare per mile ($)', expr: 'CASE WHEN distance >= 0.1 THEN fare / distance END', width: 0.25, bins: 48, max: 12 },
 };
 
-/** Trips per hour, over the whole dataset, for one filter. `t` is wall-clock seconds. */
-export const seriesSql = (where: string): string =>
-  `SELECT epoch(time_bucket(INTERVAL 1 HOUR, pickup_t)) AS t, count(*) AS n FROM trips WHERE ${where} GROUP BY t ORDER BY t`;
+/** What the time series shows per hour: the number of trips, or the mean of an attribute (`ATTRS` key). */
+export type Measure = 'count' | string;
+
+/**
+ * Trips per hour, or the mean of an attribute per hour, over the whole dataset, for one filter. `t` is wall-clock seconds.
+ * An hour with no trip (or no value of the attribute) is not returned.
+ */
+export const seriesSql = (where: string, measure: Measure = 'count'): string => {
+  const a = measure === 'count' ? undefined : ATTRS[measure];
+  const value = a ? `avg(${a.expr})` : 'count(*)';
+  const has = a ? ` AND ${a.expr} IS NOT NULL` : '';
+  return `SELECT epoch(time_bucket(INTERVAL 1 HOUR, pickup_t)) AS t, ${value} AS n FROM trips WHERE ${where}${has} GROUP BY t ORDER BY t`;
+};
 
 export const countSql = (where: string): string => `SELECT count(*) AS n FROM trips WHERE ${where}`;
 
 /** Counts per bin of an attribute; the last bin also holds everything above the range. */
 export const histogramSql = (a: Attr, where: string): string =>
-  `SELECT CAST(least(floor(${a.expr} / ${a.width}), ${a.bins - 1}) AS INTEGER) AS bin, count(*) AS n FROM trips WHERE ${where} GROUP BY bin ORDER BY bin`;
+  `SELECT CAST(least(floor(${a.expr} / ${a.width}), ${a.bins - 1}) AS INTEGER) AS bin, count(*) AS n FROM trips WHERE ${where} AND ${a.expr} IS NOT NULL GROUP BY bin ORDER BY bin`;
+
+/** Trips per neighborhood (`h`, 0 = none is left out), counted where they start (`pickup`) or end (`dropoff`). */
+export const hoodCountSql = (where: string, end: 'pickup' | 'dropoff'): string => {
+  const col = end === 'pickup' ? 'pu_nbhd' : 'do_nbhd';
+  return `SELECT ${col} AS h, count(*) AS n FROM trips WHERE ${where} AND ${col} > 0 GROUP BY h`;
+};
+
+/** The day (midnight, wall-clock seconds) a trip starts on. */
+const DAY_OF = `epoch(date_trunc('day', pickup_t))`;
+
+/** Trips per day and hour of the day (`d`, `h`), for small multiples split by day. */
+export const dayProfileSql = (where: string): string =>
+  `SELECT ${DAY_OF} AS d, "hour" AS h, count(*) AS n FROM trips WHERE ${where} GROUP BY d, h`;
+
+/** Trips per hour of the day (`h`), for small multiples split by query. */
+export const hourProfileSql = (where: string): string =>
+  `SELECT "hour" AS h, count(*) AS n FROM trips WHERE ${where} GROUP BY h`;
+
+/** The columns of an exported trip, in order. Times are written as text, as in the source. */
+export const EXPORT_COLUMNS = ['id', 'pickup_t', 'dropoff_t', 'px', 'py', 'dx', 'dy', 'pu_nbhd', 'do_nbhd', 'duration', 'distance', 'fare', 'tip', 'passengers'];
+export const exportSql = (where: string, limit: number): string =>
+  `SELECT ${EXPORT_COLUMNS.map(c => (c.endsWith('_t') ? `strftime(${c}, '%Y-%m-%d %H:%M:%S') AS ${c}` : c)).join(', ')} FROM trips WHERE ${where} ORDER BY pickup_t LIMIT ${limit}`;
 
 /**
  * A random sample of end points (x, y, and k = 0 pickup / 1 dropoff) of the trips matching a filter. Sampling must wrap the filter:
@@ -168,10 +218,15 @@ export const brushSql = (a: Attr, b: Brush): string =>
 /** A square grid of `res` x `res` cells over a rectangle of the map plane (EPSG:3395 metres). */
 export interface Grid { x0: number; y0: number; cw: number; ch: number; res: number }
 
-/** Trips per grid cell. Cells are numbered `i` from the west and `j` from the south. */
-export function heatSql(where: string, role: Role, g: Grid): string {
+/**
+ * Trips per grid cell. Cells are numbered `i` from the west and `j` from the south. With `byDay`, also per day (`d`, the
+ * day's midnight in wall-clock seconds), for small multiples.
+ */
+export function heatSql(where: string, role: Role, g: Grid, byDay = false): string {
+  const day = byDay ? `, ${DAY_OF} AS d` : '';
   const cells = (x: string, y: string) =>
-    `SELECT CAST(floor((${sqlMercX(x)} - ${g.x0}) / ${g.cw}) AS INTEGER) AS i, CAST(floor((${sqlMercY(y)} - ${g.y0}) / ${g.ch}) AS INTEGER) AS j FROM trips WHERE ${where}`;
+    `SELECT CAST(floor((${sqlMercX(x)} - ${g.x0}) / ${g.cw}) AS INTEGER) AS i, CAST(floor((${sqlMercY(y)} - ${g.y0}) / ${g.ch}) AS INTEGER) AS j${day} FROM trips WHERE ${where}`;
   const src = role === 'pickup' ? cells('px', 'py') : role === 'dropoff' ? cells('dx', 'dy') : `${cells('px', 'py')} UNION ALL ${cells('dx', 'dy')}`;
-  return `SELECT i, j, count(*) AS n FROM (${src}) WHERE i >= 0 AND i < ${g.res} AND j >= 0 AND j < ${g.res} GROUP BY i, j`;
+  const keys = byDay ? 'd, i, j' : 'i, j';
+  return `SELECT ${keys}, count(*) AS n FROM (${src}) WHERE i >= 0 AND i < ${g.res} AND j >= 0 AND j < ${g.res} GROUP BY ${keys}`;
 }

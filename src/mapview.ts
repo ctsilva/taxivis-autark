@@ -3,9 +3,8 @@
 import * as d3 from 'd3';
 import type { Feature, FeatureCollection, Geometry, Point } from 'geojson';
 import { BASEMAPS, Basemap, DROPOFF_COLOR, HEAT_RAMP, HEAT_RES, HEAT_ROW0_IS_SOUTH, MANHATTAN, OSM_LAYERS, PICKUP_COLOR, PICK_LAYER, POINT_SIZE, gray } from './config';
-import { $, Result, S, hoodFeature, queries, rgb } from './state';
+import { Result, S, fmt, hoodFeature, hoodId, mult, rgb } from './state';
 import { saveState } from './link';
-import { cell } from './timecard';
 import { renderBasemapButtons } from './panels';
 import { ColorMapDomainStrategy } from '@urban-toolkit/autk-core';
 import type { ColorHEX, LonLat, Place } from '@urban-toolkit/autk-core';
@@ -69,10 +68,72 @@ const HEAT_COLORS = {
 /** Opacity grows with the band from 0 (no trips), steeply at first so that sparse cells still show. */
 const HEAT_OPACITY = { mode: 'far-zero' as const, zeroCenter: 0, opacityMin: 0, opacityMax: 1, gamma: 0.5 };
 
+/** Trips per neighborhood id, summed over every query, as the latest refresh found them (the neighborhood map). */
+export const hoodCounts = new Map<number, number>();
+
+/** How many classes the neighborhood map has at most, and their colors (light to dark). */
+const HOOD_CLASSES = 6;
+const HOOD_COLORS = d3.schemeYlOrRd[HOOD_CLASSES] as readonly string[];
+
+/**
+ * The neighborhood map's classes: quantiles of the neighborhoods that have trips, so that each color holds about as many
+ * neighborhoods and every color is used. `lows[k]` is the smallest count of class k; fewer classes when counts repeat.
+ */
+export const hoodClasses = { lows: [] as number[], colors: [] as string[] };
+
+function classify(counts: number[]): (n: number) => number {
+  const sorted = counts.filter(n => n > 0).sort(d3.ascending);
+  const cuts = [...new Set(d3.range(1, HOOD_CLASSES).map(k => d3.quantileSorted(sorted, k / HOOD_CLASSES)!)
+    .map(v => Math.ceil(v)).filter(v => v > sorted[0]))];
+  hoodClasses.lows = sorted.length ? [sorted[0], ...cuts] : [];
+  // spread the colors used over the whole ramp, so that a map with few classes still runs from light to dark
+  const k = hoodClasses.lows.length;
+  hoodClasses.colors = d3.range(k).map(i => HOOD_COLORS[k === 1 ? HOOD_CLASSES - 1 : Math.round(i * (HOOD_CLASSES - 1) / (k - 1))]);
+  return n => d3.bisectRight(cuts, n);
+}
+
+/** The neighborhood map: each neighborhood colored by its class (`hoodClasses`), with white borders between them. */
+function addHoodLayer(results: Result[], add: (id: string) => void) {
+  hoodCounts.clear();
+  for (const r of results) for (const [h, n] of r.hoods ?? []) hoodCounts.set(h, (hoodCounts.get(h) ?? 0) + n);
+  const on = results.some(r => r.hoods);
+  // hovering a neighborhood shows its count (the tooltip below); only with this map, so other views keep no hover highlight
+  S.map.updateRenderInfo(PICK_LAYER, { isHover: on });
+  if (!on) return;
+  const classOf = classify([...hoodCounts.values()]);
+  const k = hoodClasses.lows.length;
+  // the value of a neighborhood is its class, placed exactly on one of the color map's stops, so no color is blended
+  const collection = featureCollection(S.hoods.features.map((f, i) => ({
+    ...f, properties: { ...(f.properties ?? {}), v: k > 1 ? classOf(hoodCounts.get(hoodId(i)) ?? 0) / (k - 1) : 1 },
+  })));
+  const colorMap = {
+    type: 'sequential' as const,
+    colors: (k > 1 ? hoodClasses.colors : [hoodClasses.colors[0] ?? HOOD_COLORS[HOOD_CLASSES - 1], hoodClasses.colors[0] ?? HOOD_COLORS[HOOD_CLASSES - 1]])
+      .map(c => d3.color(c)!.formatHex() as ColorHEX),
+    domainSpec: { type: ColorMapDomainStrategy.USER as const, params: [0, 1] },
+  };
+  S.map.loadCollection('hood-counts', { collection, type: 'polygons' });
+  S.map.updateColorMap('hood-counts', { colorMap });
+  S.map.updateThematic('hood-counts', { collection, property: 'properties.v' });
+  S.map.updateRenderInfo('hood-counts', { opacity: 0.95, isColorMap: true, showBorders: true, strokeColor: gray(255) });
+  // neighborhoods without a trip are left out, so the map shows where the trips are
+  S.map.setSkipped('hood-counts', S.hoods.features.flatMap((_, i) => (hoodCounts.get(hoodId(i)) ? [] : [i])));
+  add('hood-counts');
+}
+
+/** The tooltip of the neighborhoods you pick from, while the map shows neighborhoods: the name and the trip count. */
+export function hoodTooltip(index: number): string | null {
+  const name = S.hoodNames[hoodId(index) - 1];
+  if (!name) return null;
+  const n = hoodCounts.get(hoodId(index)) ?? 0;
+  return `${name}: ${fmt(n * mult())} trip${n === 1 ? '' : 's'} ${S.hoodEnd === 'pickup' ? 'start' : 'end'} here${S.estimate ? ' (est.)' : ''}`;
+}
+
 export function updateMapLayers(results: Result[]) {
   removeLayers(dynamicLayers);
   dynamicLayers = [];
   const add = (id: string) => dynamicLayers.push(id);
+  addHoodLayer(results, add);
   // regions first, so arrows and points draw over them
   for (const r of results) {
     if (!r.q) continue;
@@ -144,6 +205,7 @@ export async function addLayers() {
   }
   S.map.loadCollection(PICK_LAYER, { collection: S.hoods, type: 'polygons' });
   S.map.updateRenderInfo(PICK_LAYER, { color: gray(120), opacity: 0.1, isColorMap: false, isClick: true });
+  S.map.setTooltip(PICK_LAYER, hoodTooltip);
   fitManhattan();
   S.map.draw();
 }

@@ -20,6 +20,7 @@ import { restoreState, saveState } from './src/link';
 import { syncTime, wireRecurrent } from './src/timecard';
 import { addArrow, addPolygon } from './src/selection';
 import { render, renderLegend, renderRole, renderShow, renderTools } from './src/panels';
+import { renderMultiples, syncSplit } from './src/multiples';
 import { wireControls } from './src/wire';
 import { Query } from './src/sql';
 
@@ -38,7 +39,9 @@ async function refresh() {
     render();
     saveState();
     const dots = results.reduce((a, r) => a + r.points.length, 0), maps = results.filter(r => r.heat).length;
-    setStatus(`${(performance.now() - t0).toFixed(0)} ms · ${fmt(dots)} trips drawn as dots${maps ? `, ${maps} heat map${maps > 1 ? 's' : ''}` : ''}${S.brush ? ' · focused by the scatter plot brush' : ''}`);
+    const hoods = S.showMode === 'hoods' ? ', trips per neighborhood' : '';
+    setStatus(`${(performance.now() - t0).toFixed(0)} ms · ${fmt(dots)} trips drawn as dots${maps ? `, ${maps} heat map${maps > 1 ? 's' : ''}` : ''}${hoods}${S.brush ? ' · focused by the scatter plot brush' : ''}`);
+    if (S.split !== 'off') await renderMultiples();
   } catch (e) {
     console.error(e);
     setStatus('Query failed: ' + (e instanceof Error ? e.message : String(e)), true);
@@ -102,12 +105,13 @@ async function main() {
   S.drawer.events.on('region', ({ ring }) => addPolygon(ring));
   S.drawer.events.on('arrow', ({ from, to }) => addArrow(from, to));
 
-  renderLegend();
   renderTools();
   renderRole();
   renderShow();
   wireRecurrent();
   wireControls();
+  renderLegend();
+  syncSplit();                                    // a link may have the small multiples open
   $<HTMLSelectElement>('#attr').value = S.attr;
   $<HTMLInputElement>('#estimate').checked = S.estimate && S.meta.scale !== 1;
   $<HTMLInputElement>('#t-start').min = $<HTMLInputElement>('#t-end').min = toInput(S.domain[0]);
