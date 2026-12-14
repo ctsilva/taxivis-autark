@@ -12,6 +12,7 @@
     "@urban-toolkit/autk-db": "5.0.0-rc.3",
     "@urban-toolkit/autk-map": "5.0.0-rc.3",
     "@urban-toolkit/autk-plot": "5.0.0-rc.3",
+    "@urban-toolkit/autk-ui": "file:vendor/urban-toolkit-autk-ui-0.1.0-prototype.2.tgz",
     "d3": "^7.9.2"
   },
   "devDependencies": {

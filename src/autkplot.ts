@@ -7,6 +7,7 @@ import { AutkPlot, PlotEvent, PlotStyle, hasRegisteredPlot, registerPlot } from 
 import type { AutkDatum, BrushExtent, PlotDrawContext, UnifiedPlotConfig } from '@urban-toolkit/autk-plot';
 import { ColorMapDomainStrategy } from '@urban-toolkit/autk-core';
 import type { ColorHEX } from '@urban-toolkit/autk-core';
+import { onBrushEnd } from '@urban-toolkit/autk-ui';
 import type { Brush } from './sql';
 
 /** One line or histogram per query: `values` are [x, y] pairs. */
@@ -54,23 +55,6 @@ const queryColors = (colors: string[]) => ({
   domainSpec: { type: ColorMapDomainStrategy.USER as const, params: queryNames(colors.length) },
 });
 
-/**
- * Calls `done` once a brush gesture ends, with its last extent (null when the brush was cleared). autk-plot reports a brush
- * while it moves; the app runs its query only when the pointer is released. Returns a function that stops listening.
- */
-function onBrushEnd(plot: AutkPlot, event: PlotEvent.BRUSH | PlotEvent.BRUSH_X, done: (extent: BrushExtent | null) => void): () => void {
-  let pending: BrushExtent | null | undefined;
-  plot.events.on(event, ({ extent }) => { pending = extent; });
-  // d3-brush ends on mouseup, after pointerup: wait for it, so a click that clears the brush is seen too.
-  const up = () => setTimeout(() => {
-    if (pending === undefined) return;
-    const extent = pending;
-    pending = undefined;
-    done(extent);
-  });
-  window.addEventListener('pointerup', up);
-  return () => window.removeEventListener('pointerup', up);
-}
 const stopBrush = new WeakMap<HTMLElement, () => void>();
 function replace(el: HTMLElement) {
   stopBrush.get(el)?.();
@@ -111,7 +95,7 @@ export function drawScatterAutk(el: HTMLElement, o: ScatterOptions): void {
   shown = { key, plot };
 
   // A brush reports its box in data units; the query runs once the pointer is released.
-  stopBrush.set(el, onBrushEnd(plot, PlotEvent.BRUSH, extent => {
+  stopBrush.set(el, onBrushEnd(el, plot.events, PlotEvent.BRUSH, (extent: BrushExtent | null) => {
     const x = extent?.data?.x, y = extent?.data?.y;
     if (x?.kind !== 'numeric' || y?.kind !== 'numeric') { o.onBrush(null); return; }
     o.onBrush({ h0: x.range[0], h1: x.range[1], v0: y.range[0], v1: y.range[1] });
@@ -205,7 +189,7 @@ export function drawLinesAutk(
   const plot = new AutkPlot(el, config);
   const onRange = o.onRange;
   if (onRange) {
-    stopBrush.set(el, onBrushEnd(plot, PlotEvent.BRUSH_X, extent => {
+    stopBrush.set(el, onBrushEnd(el, plot.events, PlotEvent.BRUSH_X, (extent: BrushExtent | null) => {
       const x = extent?.data?.x;
       if (x?.kind === 'categorical' && x.keys.length) onRange(x.keys[0], x.keys[x.keys.length - 1]);
     }));
