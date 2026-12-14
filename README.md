@@ -119,3 +119,8 @@ Two details worth reading:
 | `src/proj.ts` | The SQL version of the EPSG:3395 projection; the JavaScript one is autk-map's `lonLatToCrs` |
 | `scripts/` | Data preparation (above) |
 | `tests/` | Selection actions, SQL filters, undo and URL restoration, run in Node |
+
+## License
+
+The code is under the [MIT License](LICENSE). The trip records are the NYC Taxi and Limousine Commission's 2013 data,
+and `public/data/neighborhoods.geojson` comes from the original [TaxiVis](https://github.com/vida-nyu/taxivis).
