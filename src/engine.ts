@@ -1,7 +1,7 @@
 // Asks the database the questions behind every view: for each query, its hourly series, weekly rhythm, histogram, scatter
 // sample, and its trips as dots or as a heat grid. Returns the answers; drawing them is mapview.ts and panels.ts.
 import { ALL_COLOR, POINT_LIMIT, SCATTER_N } from './config';
-import { Result, S, TimeSel, queries, setStatus, tpl } from './state';
+import { Result, S, TimeSel, fmt, queries, setStatus, tpl } from './state';
 import { ATTRS, EXPORT_COLUMNS, Grid, Query, Role, brushSql, countSql, dayProfileSql, exportSql, heatSql, histogramSql, hoodCountSql, hourProfileSql, isEmpty, neededTables, pointsSql, querySql, regionKey, scatterSql, seriesSql, timeSql, weeklySql, windowSql } from './sql';
 
 const madeTables = new Set<string>();                          // region tables already created in the database
@@ -14,7 +14,7 @@ const pairs = <T extends object>(rows: T[], a: keyof T, b: keyof T) => rows.map(
 async function ensureTables(q: Query) {
   for (const [name, select] of neededTables(q)) {
     if (madeTables.has(name)) continue;
-    setStatus('Testing a drawn region against 1.4 million trips...');
+    setStatus(`Testing a drawn region against ${fmt(S.meta.rows)} trips...`);
     await S.db.rawQuery({ query: select, output: { type: 'CREATE_TABLE', tableName: name } });
     madeTables.add(name);
   }

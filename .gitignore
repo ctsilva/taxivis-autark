@@ -1,7 +1,8 @@
 node_modules
 .venv
 dist
+# the full datasets are on the GitHub release (npm run fetch-data); the 1% sample and the OSM layers are committed
 public/data/trips-*.csv
-public/data/osm-*.geojson
+!public/data/trips-2013-01-1pct.csv
 scripts/.overpass-cache
 .DS_Store

@@ -58,6 +58,12 @@ async function chooseDataset() {
   S.domain = [day(S.meta.start + 'T00:00'), day(S.meta.end + 'T00:00')];
   tpl.win = { start: day(S.dataset.window[0]), end: day(S.dataset.window[1]) };
   $('#data-title').textContent = S.dataset.title;
+  // A dataset is a different table, so changing it starts the page again on that dataset (the old queries do not carry over).
+  // Wired before anything loads, so that the menu still works when the chosen dataset cannot be loaded.
+  const menu = $<HTMLSelectElement>('#dataset');
+  menu.innerHTML = S.datasets.map(d => `<option value="${d.id}">${d.label}</option>`).join('');
+  menu.value = S.dataset.id;
+  menu.addEventListener('change', () => { location.hash = `#data=${menu.value}`; location.reload(); });
   $('#sample-note').textContent = S.meta.rate < 1
     ? `A ${(S.meta.rate * 100).toFixed(0)}% random sample (${fmt(S.meta.rows)} trips); tick "estimate" to scale counts to the full data.`
     : `Every trip in the data, ${fmt(S.meta.rows)} of them.`;
@@ -71,7 +77,12 @@ async function loadData() {
   S.db = new AutkDb();
   await S.db.init();
   await S.db.loadGeojson({ geojsonFileUrl: '/data/neighborhoods.geojson', outputTableName: 'neighborhoods' });
-  setStatus('Loading 1.4 million trips...');
+  // A dataset that is listed but not downloaded: say how to get it, instead of failing inside the database.
+  const head = await fetch(`/data/${S.meta.file}`, { method: 'HEAD' });
+  if (!head.ok || (head.headers.get('content-type') ?? '').includes('text/html')) {
+    throw new Error(`${S.meta.file} is not downloaded. Run "npm run fetch-data", or pick the included 1% sample in the Data menu.`);
+  }
+  setStatus(`Loading ${fmt(S.meta.rows)} trips...`);
   await S.db.loadCsv({ csvFileUrl: `/data/${S.meta.file}`, outputTableName: 'trips' });
 
   S.rawHoods = await (await fetch('/data/neighborhoods.geojson')).json() as FeatureCollection<Geometry>;

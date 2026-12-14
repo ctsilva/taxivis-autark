@@ -62,12 +62,6 @@ export function wireControls() {
   $('#t-all').addEventListener('click', () => setWindow(S.domain[0], S.domain[1]));
   $<HTMLInputElement>('#estimate').addEventListener('change', e => { S.estimate = (e.target as HTMLInputElement).checked; render(); });
 
-  // A dataset is a different table, so changing it starts the page again on that dataset (the old queries do not carry over).
-  const data = $<HTMLSelectElement>('#dataset');
-  data.innerHTML = S.datasets.map(d => `<option value="${d.id}">${d.label}</option>`).join('');
-  data.value = S.dataset.id;
-  data.addEventListener('change', () => { location.hash = `#data=${data.value}`; location.reload(); });
-
   const sel = $<HTMLSelectElement>('#attr');
   sel.innerHTML = Object.entries(ATTRS).map(([k, a]) => `<option value="${k}">${a.label}</option>`).join('');
   sel.addEventListener('change', () => { S.attr = sel.value; S.brush = null; hooks.refresh(); });

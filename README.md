@@ -9,6 +9,12 @@ queries are neighborhoods, drawn regions and arrows on the map, each with its ow
     npm install
     npm run dev          # http://localhost:5173
 
+That runs on the data in git, a 1% sample of January 2013 (144,897 trips). For the full datasets, download them once
+(116 MB compressed, about 470 MB unpacked into `public/data/`) and pick them in the page's "Data" menu:
+
+    npm run fetch-data              # both: the January 10% sample and the blizzard week
+    npm run fetch-data -- blizzard  # or only one (ids: jan, blizzard)
+
 Verification:
 
     npm test             # selection actions, SQL filters, undo and URL restoration
@@ -20,7 +26,16 @@ Needs a browser with WebGPU (recent Chrome or Edge). Autark is pinned to `5.0.0-
 
 ## Data
 
-Large generated files are not in git (`public/data/trips-*.csv` is 166 MB for January and 305 MB for the blizzard week, `public/data/osm-*.geojson` 12 MB); the neighborhoods, `datasets.json` and the `*.meta.json` files are. Prepare them once:
+| Dataset (id) | File | Trips | Where |
+| --- | --- | --- | --- |
+| January 2013, 1% sample (`jan1`, the default) | `trips-2013-01-1pct.csv`, 17 MB | 144,897 | in git |
+| January 2013, 10% sample (`jan`) | `trips-2013-01-10pct.csv`, 166 MB | 1,443,918 | [release `data-2013`](https://github.com/ctsilva/taxivis-autark/releases/tag/data-2013), `npm run fetch-data` |
+| Blizzard week, Feb 4-10 2013, every trip (`blizzard`) | `trips-2013-02-04-week.csv`, 305 MB | 3,185,858 | the same release |
+
+The neighborhoods, the OSM layers (`public/data/osm-*.geojson`, 12 MB), `datasets.json` and the `*.meta.json` files are in
+git. The 1% sample is a 10% Bernoulli sample (seed 42) of the 10% file, so its counts are scaled by 100 for the full-data
+estimate. Everything else was prepared from the raw records, which you only need to rebuild the files:
+
 
     python3 -m venv .venv && .venv/bin/pip install duckdb
     .venv/bin/python scripts/prepare.py     # 10% sample of January 2013 -> public/data/trips-2013-01-10pct.csv + .meta.json
@@ -123,4 +138,6 @@ Two details worth reading:
 ## License
 
 The code is under the [MIT License](LICENSE). The trip records are the NYC Taxi and Limousine Commission's 2013 data,
-and `public/data/neighborhoods.geojson` comes from the original [TaxiVis](https://github.com/vida-nyu/taxivis).
+and `public/data/neighborhoods.geojson` comes from the original [TaxiVis](https://github.com/vida-nyu/taxivis). The map
+layers `public/data/osm-*.geojson` are © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, available
+under the Open Database License.
